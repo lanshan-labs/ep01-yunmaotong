@@ -49,20 +49,43 @@
 
 执行方式（关键）：用 MCP 工具 `workbuddy_cloudservice_db_exec_sql`，**一次只执行一条语句**，`mode: "migrate"`。整文件约 115 条语句，必须用脚本切分后逐条提交；整文件一次丢进去会报 `cannot insert multiple commands into a prepared statement`。
 
-切分脚本（本地跑，产出有序语句列表，跳过注释和空行，按语句里的分号切）：
+切分脚本（本地跑，产出有序语句列表）。**必须 dollar-quote 感知**——函数体用 `$function$ ... $function$` 定界，内部含分号，直接 `split(';')` 会把函数切开，报 `unterminated dollar-quoted string`：
 
 ```python
 import re
 sql = open('sql/schema.sql', encoding='utf-8').read()
-sql = re.sub(r'--[^\n]*', '', sql)            # 去行注释
-sql = re.sub(r'/\*.*?\*/', '', sql, flags=re.S)  # 去块注释
-parts = [s.strip() for s in sql.split(';') if s.strip()]
-for i, s in enumerate(parts, 1):
-    print(i, s[:80].replace('\n', ' '))
-# 然后把 parts 里的每一条依次作为 sql 参数喂给 exec_sql(mode='migrate')
+
+def split_sql(text):
+    """按分号切分，但跳过 $tag$...$tag$ 定界块内的分号"""
+    out, buf, i, tag = [], [], 0, None
+    while i < len(text):
+        if tag:                                   # 在 dollar-quote 块内
+            if text.startswith(tag, i):
+                buf.append(tag); i += len(tag); tag = None
+            else:
+                buf.append(text[i]); i += 1
+            continue
+        if text[i] == '-' and i+1 < len(text) and text[i+1] == '-':  # 行注释
+            while i < len(text) and text[i] != '\n': i += 1
+            continue
+        m = re.match(r'\$([A-Za-z_][A-Za-z0-9_]*)?\$', text[i:])     # 进入 dollar-quote
+        if m:
+            tag = m.group(0); buf.append(tag); i += len(tag); continue
+        if text[i] == ';':
+            s = ''.join(buf).strip()
+            if s: out.append(s)
+            buf = []; i += 1; continue
+        buf.append(text[i]); i += 1
+    s = ''.join(buf).strip()
+    if s: out.append(s)
+    return out
+
+parts = split_sql(sql)
+print('总语句数:', len(parts))       # 约 115 条
+# 把 parts 里的每一条依次作为 sql 参数喂给 exec_sql(mode='migrate')
 ```
 
-> 注意：函数体里有 `$function$ ... $function$` 定界，内部不含分号，按分号切是安全的。切出来的第 1 条可能带头部残留空白，执行前 `.strip()` 即可。
+按此切分实测 115 条，逐条执行 0 错误，10 张表全建成。
 
 完成判据：`workbuddy_cloudservice_db_list_tables` 返回 10 张 `erp_*` 表，且全部 `RLSOn=true`（`erp_counters`、`erp_tombstones` 例外，它们只由服务端函数访问）。
 
