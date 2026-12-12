@@ -142,7 +142,10 @@
   </div>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<!-- 云服务 SDK 固定版本（勿用 @dev：标签会漂移导致行为不可复现） -->
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@0.1.4/lib/index.global.js"></script>
+<!-- 本地演示模式：仅 ?demo=1 时覆盖云客户端为内存桩；必须与 SDK 同步顺序加载，下游脚本依赖它就绪 -->
+<script src="assets/js/demo-cloud.js"></script>
 <script src="assets/js/util.js"></script>
 <script src="assets/js/perms.js"></script>
 <script src="assets/js/cloud.js"></script>
