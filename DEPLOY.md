@@ -47,7 +47,22 @@
 
 `sql/schema.sql` 是唯一初始化入口，已包含 round4/round5 全部审计加固，从生产账套反向导出。它按 9 段组织：建表 → 索引/外键 → 基础函数 → 业务函数 → 触发器 → RLS → GRANT → POLICY → 种子数据。
 
-执行方式（关键）：用 WorkBuddy 的 MCP 工具 `workbuddy_cloudservice_db_exec_sql`，**一次只执行一条语句**，`mode: "migrate"`。按 `sql/schema.sql` 里的编号和分号逐段切分提交；跳过纯注释行。不要试图把整文件一次丢进去（会报 `cannot insert multiple commands into a prepared statement`）。
+执行方式（关键）：用 MCP 工具 `workbuddy_cloudservice_db_exec_sql`，**一次只执行一条语句**，`mode: "migrate"`。整文件约 115 条语句，必须用脚本切分后逐条提交；整文件一次丢进去会报 `cannot insert multiple commands into a prepared statement`。
+
+切分脚本（本地跑，产出有序语句列表，跳过注释和空行，按语句里的分号切）：
+
+```python
+import re
+sql = open('sql/schema.sql', encoding='utf-8').read()
+sql = re.sub(r'--[^\n]*', '', sql)            # 去行注释
+sql = re.sub(r'/\*.*?\*/', '', sql, flags=re.S)  # 去块注释
+parts = [s.strip() for s in sql.split(';') if s.strip()]
+for i, s in enumerate(parts, 1):
+    print(i, s[:80].replace('\n', ' '))
+# 然后把 parts 里的每一条依次作为 sql 参数喂给 exec_sql(mode='migrate')
+```
+
+> 注意：函数体里有 `$function$ ... $function$` 定界，内部不含分号，按分号切是安全的。切出来的第 1 条可能带头部残留空白，执行前 `.strip()` 即可。
 
 完成判据：`workbuddy_cloudservice_db_list_tables` 返回 10 张 `erp_*` 表，且全部 `RLSOn=true`（`erp_counters`、`erp_tombstones` 例外，它们只由服务端函数访问）。
 
