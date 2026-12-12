@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>云贸通 ERP · 业财税一体化</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a6ae0'/%3E%3Cpath d='M9 21.5V13l7-4 7 4v8.5' stroke='white' stroke-width='2.2' fill='none' stroke-linejoin='round'/%3E%3Cpath d='M13 22v-5h6v5' stroke='white' stroke-width='2.2' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<div class="preview-bar" id="previewBar" hidden>
+  <span>正在以「<strong id="previewRoleName">—</strong>」视角预览 · 界面按该角色显示，真实权限不变</span>
+  <button class="btn btn-sm" type="button" id="btnExitPreview">退出预览</button>
+</div>
+
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">云</div>
+      <div class="brand-text">
+        <strong>云贸通</strong>
+        <span>业财税一体化 ERP</span>
+      </div>
+    </div>
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+    <div class="side-foot">
+      <span class="dot-live" aria-hidden="true"></span>
+      <span id="syncState">云端账套 · 多人共享</span>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn nav-toggle" id="navToggle" aria-label="展开或收起导航" aria-expanded="false">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </button>
+      <div class="crumb" id="crumb"></div>
+      <div class="top-search">
+        <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><circle cx="9" cy="9" r="5.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M13 13l3.4 3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <input id="globalSearch" type="search" placeholder="搜索单据号、商品、客户" aria-label="全局搜索" autocomplete="off">
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-ghost btn-sm" id="btnReset" title="重建演示账套（仅管理员）">重建演示账套</button>
+        <button class="user" id="userMenu" type="button" title="账号与退出">
+          <span class="avatar" aria-hidden="true" id="userAvatar">员</span>
+          <span class="user-meta">
+            <strong id="userName">未登录</strong>
+            <span id="userRole">—</span>
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <main class="view" id="view" tabindex="-1"></main>
+  </div>
+</div>
+
+<!-- 登录 / 初始化 -->
+<div class="auth" id="auth" hidden>
+  <div class="auth-card">
+    <div class="auth-brand">
+      <div class="brand-mark" aria-hidden="true">云</div>
+      <div>
+        <strong>云贸通</strong>
+        <span>业财税一体化 ERP</span>
+      </div>
+    </div>
+    <h1 id="authTitle">登录分公司账套</h1>
+    <p class="auth-sub" id="authSub">账套数据存储在云端，同账号多设备同步，多人协作共用一套账。</p>
+
+    <form id="phoneForm" autocomplete="on" novalidate>
+      <label for="phoneInput">手机号</label>
+      <input class="input" id="phoneInput" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" autocomplete="tel">
+      <p class="field-err" id="phoneErr" hidden></p>
+
+      <label for="codeInput">验证码</label>
+      <div class="code-row">
+        <input class="input" id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="6 位验证码" autocomplete="one-time-code">
+        <button class="btn" type="button" id="btnSendCode">获取验证码</button>
+      </div>
+
+      <button class="btn btn-primary btn-block" type="submit" id="btnLogin">登录 / 注册</button>
+    </form>
+
+    <p class="auth-error" id="authError" hidden></p>
+    <p class="auth-note">
+      首个登录的账号自动成为管理员，并接管这个账套。<br>
+      之后用手机号登录的同事一律为「待审批」，管理员在「系统设置 → 成员权限」放行后才能看到数据。
+    </p>
+  </div>
+</div>
+
+<!-- 待审批 -->
+<div class="auth" id="pending" hidden>
+  <div class="auth-card">
+    <div class="auth-brand">
+      <div class="brand-mark" aria-hidden="true">云</div>
+      <div>
+        <strong>云贸通</strong>
+        <span>业财税一体化 ERP</span>
+      </div>
+    </div>
+    <h1>等待管理员审批</h1>
+    <p class="auth-sub">
+      账号 <strong id="pendingPhone">—</strong> 已通过验证，但还没有被加入这个账套。
+      请联系贵公司管理员，在「系统设置 → 成员权限」里为你分配岗位；放行后刷新页面即可使用。
+    </p>
+    <p class="auth-note">
+      为保护经营数据，审批通过前不会显示任何客户、商品、单据和金额信息。
+    </p>
+    <div style="height:10px"></div>
+    <button class="btn btn-block" type="button" id="btnPendingRefresh">我已获批，刷新</button>
+    <div style="height:10px"></div>
+    <button class="btn btn-ghost btn-block" type="button" id="btnPendingOut">换个手机号登录</button>
+  </div>
+</div>
+
+<!-- 初始化向导 -->
+<div class="auth" id="setup" hidden>
+  <div class="auth-card">
+    <h1>账套还是空的</h1>
+    <p class="auth-sub">这是一套全新的云端账套。可以先生成一份 6 个月的演示数据看效果，也可以直接开始录入真实资料。</p>
+    <button class="btn btn-primary btn-block" type="button" id="btnSeed">生成演示账套（约 90 张单据）</button>
+    <div style="height:10px"></div>
+    <button class="btn btn-block" type="button" id="btnStartBlank">直接开始建账</button>
+    <p class="auth-note">演示数据随时可以在「系统设置 → 数据管理」里清空，不影响账号。</p>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap" aria-live="polite" role="status"></div>
+<dialog class="dialog" id="dialog" aria-labelledby="dialogTitle">
+  <div class="dialog-inner">
+    <header class="dialog-head">
+      <h2 id="dialogTitle">标题</h2>
+      <button class="icon-btn" data-close aria-label="关闭">
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </button>
+    </header>
+    <div class="dialog-body" id="dialogBody"></div>
+    <footer class="dialog-foot" id="dialogFoot"></footer>
+  </div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<script src="assets/js/util.js"></script>
+<script src="assets/js/perms.js"></script>
+<script src="assets/js/cloud.js"></script>
+<script src="assets/js/store.js"></script>
+<script src="assets/js/charts.js"></script>
+<script src="assets/js/pages.js"></script>
+<script src="assets/js/pages2.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>
