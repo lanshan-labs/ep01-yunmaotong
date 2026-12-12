@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>角色测试台 · 云贸通 ERP</title>
+<!--
+  角色测试台：
+  用种子账套驱动真实的界面代码，不连数据库、不发短信。
+  用法：
+    harness.html?role=warehouse&route=sal-out       以仓管视角看某个页面
+    harness.html?role=clerk&audit=1                 跑全路由检查并输出 JSON
+  role 取值：admin / clerk / warehouse / finance / viewer
+-->
+<script>
+  if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+    document.documentElement.innerHTML = '<body style="font:14px/1.7 system-ui;padding:40px;color:#333">这是本地角色测试台，不对外提供。<a href="../index.html">返回应用</a></body>';
+    throw new Error('harness is local only');
+  }
+</script>
+<script src="stub-cloud.js"></script>
+<style>
+  html, body { margin: 0; }
+  #report {
+    position: fixed; right: 12px; bottom: 12px; z-index: 9999;
+    max-width: 520px; max-height: 44vh; overflow: auto; margin: 0;
+    padding: 10px 12px; border-radius: 10px;
+    background: #16324f; color: #dce8f6;
+    font: 11px/1.55 Consolas, monospace; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<div id="report" hidden></div>
+<script>
+(async function () {
+  const params = new URLSearchParams(location.search);
+
+  /* 会话策略测试：必须在应用脚本加载前写好 localStorage，boot 会读它。
+     smode=reset 清掉，smode=-1|0|15|30|... 设模式，slast=秒 表示「上次活动距今多少秒」 */
+  try {
+    if (params.get('smode') === 'reset') {
+      localStorage.removeItem('erp_session_mode');
+      localStorage.removeItem('erp_last_active');
+    } else if (params.get('smode') !== null) {
+      localStorage.setItem('erp_session_mode', params.get('smode'));
+    }
+    if (params.get('slast') !== null) {
+      localStorage.setItem('erp_last_active', String(Date.now() - Number(params.get('slast')) * 1000));
+    }
+  } catch (e) { /* 隐私模式下忽略 */ }
+
+  // 复用真实页面结构，避免测试台与 index.html 漂移
+  const html = await (await fetch('../index.html')).text();
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  // head 里的样式（stylesheet / style / 图标）必须一起带过来，否则页面是无样式的
+  Array.from(doc.head.children).forEach((node) => {
+    if (node.tagName === 'SCRIPT') return;
+    if (node.tagName === 'LINK' || node.tagName === 'STYLE') {
+      const copy = node.cloneNode(true);
+      if (copy.tagName === 'LINK' && copy.getAttribute('href')) {
+        copy.setAttribute('href', '../' + copy.getAttribute('href'));
+      }
+      document.head.append(copy);
+    }
+  });
+
+  Array.from(doc.body.children).forEach((node) => {
+    if (node.tagName === 'SCRIPT') return;
+    document.body.append(node.cloneNode(true));
+  });
+
+  const srcs = Array.from(doc.querySelectorAll('script[src]'))
+    .map((s) => s.getAttribute('src'))
+    .filter((s) => s && !/^https?:/.test(s));
+
+  for (const src of srcs) {
+    await new Promise((resolve) => {
+      const s = document.createElement('script');
+      s.src = '../' + src;
+      s.onload = resolve;
+      s.onerror = resolve;
+      document.body.append(s);
+    });
+  }
+
+  if (params.get('route')) location.hash = '#/' + params.get('route');
+
+  if (params.get('diag')) {
+    await new Promise((r) => setTimeout(r, 400));
+    const wide = [];
+    document.querySelectorAll('body *').forEach((n) => {
+      const w = Math.round(n.getBoundingClientRect().width);
+      const right = Math.round(n.getBoundingClientRect().right);
+      if (right > window.innerWidth + 1) wide.push(n.tagName + '.' + (n.className || '') + ' w=' + w + ' right=' + right);
+    });
+    document.title = 'DIAG ' + JSON.stringify({
+      win: window.innerWidth,
+      docW: document.documentElement.scrollWidth,
+      wide: wide.slice(0, 8),
+    });
+    return;
+  }
+
+  if (!params.get('audit') && !params.get('probe')) return;
+
+  if (params.get('probe')) {
+    /* 单点探测：打开某个录入表单，把关键控件的实际取值 dump 出来比对 */
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (let i = 0; i < 120; i++) {
+      const authEl = document.getElementById('auth');
+      if ((typeof DB !== 'undefined' && DB && DB.products.length) || (authEl && !authEl.hidden)) break;
+      await sleep(50);
+    }
+    await sleep(150);
+
+    const dlg = document.getElementById('dialog');
+    const out = { probe: params.get('probe') };
+
+    if (params.get('probe') === 'account') {
+      /* 账号弹窗里的「本机登录方式」：选项齐全、改动能落到 localStorage */
+      showAccountDialog();
+      await sleep(260);
+      const sel = dlg.querySelector('select[aria-label="本机登录方式"]');
+      out.hasSelect = !!sel;
+      out.options = sel ? Array.from(sel.options).map((o) => o.textContent.trim()) : [];
+      out.current = sel ? sel.value : null;
+      if (sel) {
+        sel.value = '-1';
+        sel.dispatchEvent(new Event('change'));
+      }
+      await sleep(120);
+      out.savedMode = localStorage.getItem('erp_session_mode');
+      dlg.close();
+    }
+
+    if (params.get('probe') === 'session') {
+      /* 会话策略：看 boot 到底把用户放进主界面还是留在登录页 */
+      out.mode = localStorage.getItem('erp_session_mode');
+      out.authShown = !document.getElementById('auth').hidden;
+      out.appShown = !document.getElementById('app').hidden;
+      out.notice = ((document.getElementById('authError') || {}).textContent || '').trim();
+      out.modeOptions = typeof SESSION_MODES !== 'undefined' ? SESSION_MODES.length : 0;
+      out.reason = typeof sessionExpiryReason === 'function' ? sessionExpiryReason() : 'missing';
+      out.hasSession = !!currentSession();
+    }
+    const trs = () => Array.from(dlg.querySelectorAll('.lines-table tbody tr'));
+    const readRow = (tr) => {
+      const qty = tr.querySelectorAll('input')[0];
+      return {
+        book: tr.cells[3] ? tr.cells[3].textContent.trim() : null,
+        qty: qty ? qty.value : null,
+        diff: tr.cells[5] ? tr.cells[5].textContent.trim() : null,
+      };
+    };
+    const btnByText = (text, root) => Array.from((root || dlg).querySelectorAll('button'))
+      .find((b) => b.textContent.indexOf(text) >= 0);
+
+    if (params.get('probe') === 'product') {
+      /* 商品表单：已有审核单据的商品，期初库存必须锁定 */
+      const locked = DB.products.find((p) => DB.docs.some(
+        (d) => d.status === 'audited' && (d.lines || []).some((l) => l.productId === p.id)
+      ));
+      const readOpening = () => {
+        const input = Array.from(dlg.querySelectorAll('input')).find((i) => i.type === 'number' && i.disabled);
+        const all = Array.from(dlg.querySelectorAll('.field')).map((f) => f.textContent.replace(/\s+/g, ' ').trim());
+        return { disabled: !!input, fields: all.filter((t) => t.indexOf('期初') >= 0) };
+      };
+      if (locked) {
+        openProductForm(locked);
+        await sleep(200);
+        out.lockedProduct = locked.name;
+        out.locked = readOpening();
+        dlg.close();
+        await sleep(80);
+      }
+      openProductForm();
+      await sleep(200);
+      out.newProduct = readOpening();
+    }
+
+    if (params.get('probe') === 'stocktake') {
+      openDocForm('stocktake');
+      await sleep(220);
+      out.firstRow = readRow(trs()[0]);
+
+      // 实盘数量没填就保存，必须被拦下
+      const save = btnByText('保存');
+      if (save) save.click();
+      await sleep(180);
+      out.toast = ((document.getElementById('toastWrap') || {}).textContent || '').trim();
+      out.stillOpen = !!dlg.open;
+
+      // 新增一行：账面应取当前库存，实盘应留空
+      const add = btnByText('添加明细行');
+      if (add) add.click();
+      await sleep(150);
+      const last = trs()[trs().length - 1];
+      out.addedRow = readRow(last);
+      const sel = last.querySelector('select');
+      out.addedProductStock = sel ? stockOf(sel.value, 'w1') : null;
+
+      // 切换仓库：账面必须按新仓库重新取
+      const whSel = Array.from(dlg.querySelectorAll('select'))
+        .find((s) => Array.from(s.options).some((o) => o.value === 'w2'));
+      if (whSel) {
+        whSel.value = 'w2';
+        whSel.dispatchEvent(new Event('change'));
+        await sleep(180);
+        const first = trs()[0];
+        const pid = first.querySelector('select').value;
+        out.afterSwitch = { book: readRow(first).book, expect: stockOf(pid, 'w2') };
+      }
+    }
+
+    document.title = 'PROBE ' + out.probe;
+    const box = document.getElementById('report');
+    box.hidden = false;
+    box.textContent = JSON.stringify(out);
+    return;
+  }
+
+  const errors = [];
+  window.addEventListener('error', (e) => errors.push('error: ' + (e.message || e.type)));
+  window.addEventListener('unhandledrejection', (e) => errors.push('reject: ' + (e.reason && e.reason.message || e.reason)));
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  for (let i = 0; i < 120; i++) {
+    if (typeof DB !== 'undefined' && DB && document.querySelector('.view') && document.querySelector('.view').children.length) break;
+    await sleep(50);
+  }
+  await sleep(120);
+
+  const view = () => document.querySelector('.view');
+  const routes = Object.keys(ROUTES);
+  const out = [];
+
+  for (const route of routes) {
+    location.hash = '#/' + route;
+    await sleep(70);
+    const node = view();
+    const text = node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
+    out.push({
+      route,
+      allowed: canAccess(route),
+      denied: text.includes('无权访问'),
+      textLen: text.length,
+      btns: node ? Array.from(node.querySelectorAll('button, a.btn')).map((b) => b.textContent.trim()).filter(Boolean) : [],
+      headline: text.slice(0, 46),
+    });
+  }
+
+  const nav = Array.from(document.querySelectorAll('.nav-item')).map((a) => a.textContent.trim());
+  const report = {
+    role: window.__HARNESS.role,
+    roleLabel: ROLE_LABEL[activeRole()],
+    nav,
+    errors,
+    routes: out,
+  };
+  document.title = 'AUDIT ' + report.role;
+  const box = document.getElementById('report');
+  box.hidden = false;
+  box.textContent = JSON.stringify(report, null, 1);
+  window.__REPORT = report;
+})();
+</script>
+</body>
+</html>
